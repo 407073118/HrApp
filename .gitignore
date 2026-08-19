@@ -58,3 +58,6 @@ yarn-error.log*
 
 # 本地旧仓库元数据备份
 .mobile-git-backup/
+
+# 本地隔离开发工作区
+.worktrees/
