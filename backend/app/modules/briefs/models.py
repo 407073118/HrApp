@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, Date, DateTime, Integer, String, Text
+from sqlalchemy import JSON, CheckConstraint, Date, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -29,12 +29,36 @@ class Brief(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="brief_classification_level_valid",
         ),
         CheckConstraint("version >= 1", name="brief_version_positive"),
+        Index(
+            "uq_imported_briefs_date_version",
+            "brief_date",
+            "version",
+            unique=True,
+            sqlite_where=text("source_sha256 IS NOT NULL"),
+            postgresql_where=text("source_sha256 IS NOT NULL"),
+        ),
+        Index(
+            "uq_imported_briefs_published_date",
+            "brief_date",
+            unique=True,
+            sqlite_where=text("status = 'published' AND source_sha256 IS NOT NULL"),
+            postgresql_where=text("status = 'published' AND source_sha256 IS NOT NULL"),
+        ),
+        Index(
+            "uq_briefs_date_source_sha256",
+            "brief_date",
+            "source_sha256",
+            unique=True,
+            sqlite_where=text("source_sha256 IS NOT NULL"),
+            postgresql_where=text("source_sha256 IS NOT NULL"),
+        ),
     )
 
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     brief_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     classification: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     classification_level: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft", index=True)

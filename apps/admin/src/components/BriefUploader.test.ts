@@ -16,6 +16,12 @@ describe('BriefUploader', () => {
 
     expect(wrapper.emitted('file-selected')?.[0]).toEqual([file]);
     expect(wrapper.text()).toContain('正在发布 2026-08-19.html');
+
+    await wrapper.setProps({ uploading: true });
+    await wrapper.setProps({ uploading: false });
+
+    expect(wrapper.text()).toContain('拖入今天的 HTML 日报');
+    expect(wrapper.text()).not.toContain('正在发布 2026-08-19.html');
   });
 
   it('rejects non-html files before calling the backend', async () => {

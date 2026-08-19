@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -37,6 +38,7 @@ class BriefService:
             brief_date=payload.brief_date,
             summary=payload.summary,
             payload=payload.payload.model_dump(),
+            source_sha256=payload.payload.source.sha256 if payload.payload.source else None,
             classification=payload.classification,
             classification_level=classification_to_level(payload.classification),
             status="draft",
@@ -54,43 +56,77 @@ class BriefService:
         *,
         publisher_id: str,
     ) -> tuple[BriefRead, bool]:
-        """把本地导入的日报直接发布；同文件重传保持幂等。"""
+        """把本地导入的日报串行发布；并发冲突时重新读取最新版本。"""
+        for attempt in range(3):
+            try:
+                return await self._import_and_publish_once(
+                    payload,
+                    publisher_id=publisher_id,
+                )
+            except IntegrityError as error:
+                await self.session.rollback()
+                if attempt == 2:
+                    raise AppError(
+                        code="BRIEF_IMPORT_CONFLICT",
+                        message="同日期日报正在发布，请稍后重试",
+                        status_code=409,
+                    ) from error
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _import_and_publish_once(
+        self,
+        payload: BriefCreate,
+        *,
+        publisher_id: str,
+    ) -> tuple[BriefRead, bool]:
+        """在单个事务中完成一次版本检查、旧版归档和新版发布。"""
         existing_rows = list(
             (
                 await self.session.scalars(
                     select(Brief)
                     .where(Brief.brief_date == payload.brief_date)
                     .order_by(Brief.version.desc(), Brief.updated_at.desc())
+                    .with_for_update()
                 )
             ).all()
         )
+        imported_rows = [
+            existing
+            for existing in existing_rows
+            if existing.source_sha256 or self._payload_source_hash(existing.payload)
+        ]
         source_hash = payload.payload.source.sha256 if payload.payload.source else None
-        for existing in existing_rows:
-            existing_source = existing.payload.get("source") if existing.payload else None
-            existing_hash = (
-                existing_source.get("sha256") if isinstance(existing_source, dict) else None
-            )
-            if (
-                existing.status == "published"
-                and source_hash is not None
-                and existing_hash == source_hash
-            ):
+        for existing in imported_rows:
+            existing_hash = existing.source_sha256 or self._payload_source_hash(existing.payload)
+            if source_hash is None or existing_hash != source_hash:
+                continue
+            if existing.status == "published":
                 return self._to_read_model(existing), False
+            raise AppError(
+                code="BRIEF_IMPORT_STALE_REPLAY",
+                message="该文件已作为旧版本导入，不能重新覆盖当前日报",
+                status_code=409,
+                details={"existing_version": existing.version},
+            )
 
         now = utc_now()
-        for existing in existing_rows:
+        for existing in imported_rows:
             if existing.status == "published":
                 existing.status = "archived"
                 existing.archived_by = publisher_id
                 existing.archive_reason = "同日期新上传版本已发布"
                 existing.archived_at = now
+        if imported_rows:
+            # 先落库归档状态，避免部分唯一索引在同一 flush 中先检查新 INSERT。
+            await self.session.flush()
 
-        next_version = max((item.version for item in existing_rows), default=0) + 1
+        next_version = max((item.version for item in imported_rows), default=0) + 1
         record = Brief(
             title=payload.title,
             brief_date=payload.brief_date,
             summary=payload.summary,
             payload=payload.payload.model_dump(),
+            source_sha256=source_hash,
             classification=payload.classification,
             classification_level=classification_to_level(payload.classification),
             status="published",
@@ -136,6 +172,9 @@ class BriefService:
             dumped_payload = payload.payload.model_dump()
             if dumped_payload != record.payload:
                 record.payload = dumped_payload
+                record.source_sha256 = (
+                    payload.payload.source.sha256 if payload.payload.source else None
+                )
                 changed = True
         if payload.classification is not None and payload.classification != record.classification:
             record.classification = payload.classification
@@ -310,3 +349,12 @@ class BriefService:
     def _to_read_model(record: Brief) -> BriefRead:
         """将数据库模型转换为输出Schema。"""
         return BriefRead.model_validate(record)
+
+    @staticmethod
+    def _payload_source_hash(payload: dict[str, object]) -> str | None:
+        """兼容迁移前已存入 JSON、但独立哈希列仍为空的导入记录。"""
+        source = payload.get("source")
+        if not isinstance(source, dict):
+            return None
+        value = source.get("sha256")
+        return value if isinstance(value, str) else None

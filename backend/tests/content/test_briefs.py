@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from uuid import uuid4
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 
 from app.core.errors import AppError
 
@@ -195,3 +196,62 @@ async def test_admin_import_rejects_non_html_file(content_client: AsyncClient) -
 
     assert response.status_code == 415
     assert response.json()["error"]["code"] == "BRIEF_IMPORT_FILE_TYPE_INVALID"
+
+
+async def test_admin_import_rejects_replay_of_archived_source(
+    content_client: AsyncClient,
+) -> None:
+    """A→B 后再次上传旧 A 必须拒绝，不能把过期判断重新发布。"""
+    first_html = _brief_html(conclusion="第一版判断")
+    await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={"file": ("2026-08-19_A.html", first_html, "text/html")},
+    )
+    await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={
+            "file": (
+                "2026-08-19_B.html",
+                _brief_html(conclusion="第二版判断"),
+                "text/html",
+            )
+        },
+    )
+
+    replay = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={"file": ("2026-08-19_A.html", first_html, "text/html")},
+    )
+
+    assert replay.status_code == 409
+    assert replay.json()["error"]["code"] == "BRIEF_IMPORT_STALE_REPLAY"
+
+
+async def test_concurrent_same_day_imports_leave_one_published_version(
+    content_client: AsyncClient,
+) -> None:
+    """并发直发必须串行化成唯一版本流，不能留下两个已发布版本。"""
+
+    async def upload(filename: str, conclusion: str) -> Response:
+        return await content_client.post(
+            "/api/v1/admin/briefs/import",
+            files={
+                "file": (
+                    filename,
+                    _brief_html(conclusion=conclusion),
+                    "text/html",
+                )
+            },
+        )
+
+    responses = await asyncio.gather(
+        upload("2026-08-19_A.html", "并发版本 A"),
+        upload("2026-08-19_B.html", "并发版本 B"),
+    )
+    listing = await content_client.get("/api/v1/briefs")
+
+    assert [response.status_code for response in responses] == [201, 201]
+    assert listing.status_code == 200
+    items = listing.json()["items"]
+    assert [item["version"] for item in items] == [2, 1]
+    assert [item["status"] for item in items] == ["published", "archived"]

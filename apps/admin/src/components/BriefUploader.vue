@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
 const props = defineProps<{
   error?: string;
@@ -14,6 +14,13 @@ const input = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
 const localError = ref('');
 const selectedFilename = ref('');
+
+watch(
+  () => props.uploading,
+  (uploading, wasUploading) => {
+    if (wasUploading && !uploading) selectedFilename.value = '';
+  },
+);
 
 function openPicker(): void {
   if (!props.uploading) input.value?.click();

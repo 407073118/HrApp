@@ -39,3 +39,4 @@ npm run build
 - 相同文件重复上传保持幂等，不创建重复记录。
 - 同日期内容变化时，旧发布版本自动标记为“已替换”，新版本直接发布。
 - 生产环境推荐通过本目录 Nginx 同域代理 FastAPI，避免在浏览器存放跨域配置。
+- 若后台使用 `admin.example.com`，后端 `HERUN_TRUSTED_HOSTS` 必须同时包含该后台域名，否则 Trusted Host 中间件会拒绝代理请求。
