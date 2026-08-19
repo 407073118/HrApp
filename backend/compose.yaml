@@ -82,6 +82,28 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  admin:
+    build:
+      context: ../apps/admin
+    ports:
+      - "${HERUN_ADMIN_BIND_ADDRESS:-127.0.0.1}:${HERUN_ADMIN_HTTP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=16m,noexec,nosuid
+      - /var/run:size=4m,noexec,nosuid
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   postgres_data:
   redis_data:

@@ -6,12 +6,23 @@
 
 ```text
 HrApp/
+├── apps/admin/    # Vue 3、TypeScript 日报管理后台
 ├── apps/mobile/   # Expo、React Native、TypeScript 移动端
 ├── backend/       # FastAPI、SQLAlchemy、PostgreSQL、Redis、OpenAI
 └── docs/          # 产品与实现设计文档
 ```
 
 当前移动端 1.0.0 优先支持 iPhone 审核，采用无登录、离线研究样本模式；真实内部数据、账号鉴权和在线 Chat 由后端提供，正式接入前需要同步更新隐私政策与 App Store 隐私申报。
+
+## 日报管理后台
+
+```bash
+cd apps/admin
+npm install
+npm run dev
+```
+
+后台默认运行在 `http://127.0.0.1:4173`，支持内部账号登录、拖拽上传 HTML 日报、自动结构化、直接发布、手机端预览和历史版本查看。详细说明见 [`apps/admin/README.md`](apps/admin/README.md)。
 
 ## 移动端
 

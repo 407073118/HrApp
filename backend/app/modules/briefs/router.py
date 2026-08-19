@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import date
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
 from app.db.session import get_db_session
 from app.modules.auth.dependencies import require_permissions
 from app.modules.auth.schemas import AuthenticatedPrincipal
+from app.modules.briefs.importer import parse_brief_html
 from app.modules.briefs.schemas import (
     BriefArchiveRequest,
     BriefCreate,
@@ -21,11 +26,13 @@ from app.modules.briefs.schemas import (
     BriefReturnToDraftRequest,
     BriefReviewRequest,
     BriefUpdate,
+    ClassificationName,
 )
 from app.modules.briefs.services import BriefService
 from app.modules.reports.access import resolve_viewer_level
 
 router = APIRouter(prefix="/briefs", tags=["盘前早报"])
+admin_router = APIRouter(prefix="/admin/briefs", tags=["日报管理后台"])
 SessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 BriefReaderDep = Annotated[
     AuthenticatedPrincipal,
@@ -43,8 +50,78 @@ BriefPublisherDep = Annotated[
     AuthenticatedPrincipal,
     Depends(require_permissions("brief:publish")),
 ]
+BriefImporterDep = Annotated[
+    AuthenticatedPrincipal,
+    Depends(require_permissions("brief:write", "brief:publish")),
+]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 PageQuery = Annotated[int, Query(ge=1)]
 PageSizeQuery = Annotated[int, Query(ge=1, le=100)]
+
+
+@admin_router.post(
+    "/import",
+    response_model=BriefRead,
+    status_code=201,
+    summary="上传 HTML 日报并直接发布",
+)
+async def import_and_publish_brief(
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+    principal: BriefImporterDep,
+    file: Annotated[UploadFile, File(...)],
+    brief_date: Annotated[date | None, Form()] = None,
+    title: Annotated[str | None, Form(max_length=200)] = None,
+    classification: Annotated[ClassificationName, Form()] = "internal",
+) -> BriefRead:
+    """接收本地 HTML，自动结构化并直接发布，不经过审核状态。"""
+    filename = Path(file.filename or "").name
+    if Path(filename).suffix.casefold() not in {".html", ".htm"}:
+        raise AppError(
+            code="BRIEF_IMPORT_FILE_TYPE_INVALID",
+            message="只支持上传 HTML 日报",
+            status_code=415,
+        )
+    content = await _read_upload_limited(file=file, max_bytes=settings.max_upload_bytes)
+    parsed = parse_brief_html(
+        content,
+        filename=filename,
+        title_override=title,
+        date_override=brief_date,
+    )
+    command = BriefCreate(
+        title=parsed.title,
+        brief_date=parsed.brief_date,
+        summary=parsed.summary,
+        payload=parsed.payload,
+        classification=classification,
+        author_id=str(principal.user_id),
+    )
+    result, created = await BriefService(session).import_and_publish(
+        command,
+        publisher_id=str(principal.user_id),
+    )
+    if not created:
+        response.status_code = 200
+    return result
+
+
+async def _read_upload_limited(*, file: UploadFile, max_bytes: int) -> bytes:
+    """流式读取上传内容，并在超过配置上限时立即停止。"""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > max_bytes:
+            raise AppError(
+                code="BRIEF_IMPORT_FILE_TOO_LARGE",
+                message="日报文件超过上传大小限制",
+                status_code=413,
+                details={"max_upload_bytes": max_bytes},
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.get("", response_model=BriefListResponse, summary="分页查询早报")

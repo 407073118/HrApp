@@ -48,6 +48,62 @@ class BriefService:
         await self.session.refresh(record)
         return self._to_read_model(record)
 
+    async def import_and_publish(
+        self,
+        payload: BriefCreate,
+        *,
+        publisher_id: str,
+    ) -> tuple[BriefRead, bool]:
+        """把本地导入的日报直接发布；同文件重传保持幂等。"""
+        existing_rows = list(
+            (
+                await self.session.scalars(
+                    select(Brief)
+                    .where(Brief.brief_date == payload.brief_date)
+                    .order_by(Brief.version.desc(), Brief.updated_at.desc())
+                )
+            ).all()
+        )
+        source_hash = payload.payload.source.sha256 if payload.payload.source else None
+        for existing in existing_rows:
+            existing_source = existing.payload.get("source") if existing.payload else None
+            existing_hash = (
+                existing_source.get("sha256") if isinstance(existing_source, dict) else None
+            )
+            if (
+                existing.status == "published"
+                and source_hash is not None
+                and existing_hash == source_hash
+            ):
+                return self._to_read_model(existing), False
+
+        now = utc_now()
+        for existing in existing_rows:
+            if existing.status == "published":
+                existing.status = "archived"
+                existing.archived_by = publisher_id
+                existing.archive_reason = "同日期新上传版本已发布"
+                existing.archived_at = now
+
+        next_version = max((item.version for item in existing_rows), default=0) + 1
+        record = Brief(
+            title=payload.title,
+            brief_date=payload.brief_date,
+            summary=payload.summary,
+            payload=payload.payload.model_dump(),
+            classification=payload.classification,
+            classification_level=classification_to_level(payload.classification),
+            status="published",
+            version=next_version,
+            author_id=payload.author_id,
+            publisher_id=publisher_id,
+            published_at=now,
+        )
+        self.session.add(record)
+        await self.session.commit()
+        await self.session.refresh(record)
+        return self._to_read_model(record), True
+
     async def update_brief(
         self,
         brief_id: UUID,

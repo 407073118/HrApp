@@ -28,12 +28,20 @@ class BriefPayloadSection(BaseModel):
         return normalized
 
 
+class BriefPayloadSource(BaseModel):
+    """本地生成日报的来源信息，便于去重和追溯。"""
+
+    filename: str = Field(min_length=1, max_length=255)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class BriefPayload(BaseModel):
     """结构化早报正文。"""
 
     summary: str = Field(min_length=1)
     highlights: list[str] = Field(default_factory=list)
     sections: list[BriefPayloadSection] = Field(min_length=1)
+    source: BriefPayloadSource | None = None
 
 
 class BriefCreate(BaseModel):

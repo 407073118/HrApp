@@ -6,6 +6,7 @@ from app.core.rate_limit import enforce_api_rate_limit
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import admin_router
 from app.modules.auth.router import router as auth_router
+from app.modules.briefs.router import admin_router as briefs_admin_router
 from app.modules.briefs.router import router as briefs_router
 from app.modules.chat.router import chat_router
 from app.modules.documents.router import documents_router
@@ -21,6 +22,7 @@ api_router.include_router(audit_router)
 api_router.include_router(home_router)
 api_router.include_router(timeline_router)
 api_router.include_router(briefs_router)
+api_router.include_router(briefs_admin_router)
 api_router.include_router(reports_router)
 api_router.include_router(documents_router)
 api_router.include_router(chat_router)

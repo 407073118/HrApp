@@ -11,6 +11,21 @@ from httpx import AsyncClient
 from app.core.errors import AppError
 
 
+def _brief_html(*, conclusion: str) -> bytes:
+    """构造接近本地生成器产物的最小 HTML 日报。"""
+    return f"""
+    <html><head>
+      <meta charset="utf-8">
+      <meta name="description" content="今日先看组合影响，再看盘中验证。">
+      <title>2026-08-19 A股盘前早会报告</title>
+    </head><body>
+      <h1>A股盘前早会报告</h1>
+      <h2>30秒摘要</h2><ul><li>{conclusion}</li></ul>
+      <h2>今日验证</h2><p>09:40 检查科技广度与成交。</p>
+    </body></html>
+    """.encode()
+
+
 async def test_brief_state_flow_requires_review_before_publish_and_allows_archive(
     db_session: object,
 ) -> None:
@@ -110,3 +125,73 @@ async def test_brief_router_returns_404_for_unknown_resource(
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "BRIEF_NOT_FOUND"
+
+
+async def test_admin_import_publishes_immediately_and_is_idempotent(
+    content_client: AsyncClient,
+) -> None:
+    """管理后台上传 HTML 后应直接发布，相同文件重传不得产生重复日报。"""
+    html = _brief_html(conclusion="指数稳定不等于赚钱效应修复")
+
+    first = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={"file": ("2026-08-19_A股盘前早会报告.html", html, "text/html")},
+    )
+    repeated = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={"file": ("2026-08-19_A股盘前早会报告.html", html, "text/html")},
+    )
+
+    assert first.status_code == 201
+    assert first.json()["status"] == "published"
+    assert first.json()["version"] == 1
+    assert first.json()["reviewer_id"] is None
+    assert first.json()["published_at"] is not None
+    assert first.json()["payload"]["source"]["filename"] == "2026-08-19_A股盘前早会报告.html"
+    assert repeated.status_code == 200
+    assert repeated.json()["id"] == first.json()["id"]
+
+
+async def test_admin_import_archives_previous_same_day_version(
+    content_client: AsyncClient,
+) -> None:
+    """同一日期上传新内容时，应自动归档旧版并发布递增版本。"""
+    first = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={
+            "file": (
+                "2026-08-19_A股盘前早会报告.html",
+                _brief_html(conclusion="第一版判断"),
+                "text/html",
+            )
+        },
+    )
+    second = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={
+            "file": (
+                "2026-08-19_A股盘前早会报告.html",
+                _brief_html(conclusion="第二版判断"),
+                "text/html",
+            )
+        },
+    )
+    listing = await content_client.get("/api/v1/briefs")
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert second.json()["version"] == 2
+    assert second.json()["payload"]["highlights"][0] == "第二版判断"
+    assert listing.status_code == 200
+    assert [item["status"] for item in listing.json()["items"]] == ["published", "archived"]
+
+
+async def test_admin_import_rejects_non_html_file(content_client: AsyncClient) -> None:
+    """上传端点只接受 HTML，避免把任意文件当日报解析。"""
+    response = await content_client.post(
+        "/api/v1/admin/briefs/import",
+        files={"file": ("2026-08-19.txt", b"not html", "text/plain")},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "BRIEF_IMPORT_FILE_TYPE_INVALID"

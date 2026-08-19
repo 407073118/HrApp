@@ -69,6 +69,7 @@ async def content_app(
     """构造仅挂载内容模块路由的测试应用。"""
     timeline_router = load_symbol("app.modules.timeline.router", "router")
     briefs_router = load_symbol("app.modules.briefs.router", "router")
+    briefs_admin_router = load_symbol("app.modules.briefs.router", "admin_router")
     reports_router = load_symbol("app.modules.reports.router", "router")
 
     async def override_session() -> AsyncIterator[AsyncSession]:
@@ -79,6 +80,7 @@ async def content_app(
     register_exception_handlers(app)
     app.include_router(timeline_router, prefix="/api/v1")
     app.include_router(briefs_router, prefix="/api/v1")
+    app.include_router(briefs_admin_router, prefix="/api/v1")
     app.include_router(reports_router, prefix="/api/v1")
     app.dependency_overrides[get_db_session] = override_session
     # 内容模块已统一接入JWT权限，模块测试使用已鉴权的高密级研究员。

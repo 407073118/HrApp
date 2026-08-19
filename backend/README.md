@@ -9,6 +9,7 @@
 - 移动首页一次聚合今日早报、时间线、重点研报和真实未读数。
 - 时间线可直接链接早报、研报、文档或外部信息源。
 - 早报 `草稿 -> 审核 -> 发布 -> 归档` 状态流、版本号和结构化正文。
+- 管理后台专用 HTML 日报导入：自动解析标题、日期、摘要、列表和表格，上传后直接发布；同日重传自动替换旧版。
 - 研报创建、更新、发布、密级过滤、标签与关键词检索。
 - HTML / PDF 文档安全解析、确定性分块、上传、列表、详情、删除和越权隔离。
 - OpenAI embedding 批量入库、词法 + 向量混合检索；无模型密钥时自动退化为词法检索。
@@ -76,6 +77,7 @@ curl https://api.example.com/health/ready
 | 首页 | `GET /api/v1/home?trade_date=2026-08-19` |
 | 时间线 | `GET /api/v1/timeline/events?date=2026-08-19` |
 | 早报 | `/api/v1/briefs` 列表、详情、创建、更新、送审、发布、归档 |
+| 日报后台 | `POST /api/v1/admin/briefs/import` 上传 HTML 并直接发布 |
 | 研报 | `/api/v1/reports` 列表、检索、详情、创建、更新、发布 |
 | 文档 | `/api/v1/documents` 上传、列表、详情、删除，`POST /search` |
 | Chat | 创建 / 读取会话，`POST /messages/stream` |
