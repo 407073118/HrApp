@@ -1,0 +1,28 @@
+[Unit]
+Description=合润移动投研后端
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=herun
+Group=herun
+WorkingDirectory=/opt/herun/backend
+EnvironmentFile=/etc/herun/backend.env
+ExecStartPre=/opt/herun/backend/.venv/bin/alembic upgrade head
+ExecStart=/opt/herun/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# systemd沙箱限制对系统的写入与提权能力，文档只写入指定目录。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/herun/storage
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

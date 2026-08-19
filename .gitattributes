@@ -1,0 +1,12 @@
+* text=auto
+
+# Windows Gradle 启动脚本必须保留 CRLF。
+*.bat text eol=crlf
+
+# 二进制资源不参与文本归一化。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.jar binary
+*.pdf binary

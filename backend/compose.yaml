@@ -1,0 +1,88 @@
+name: herun-investment-platform
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: herun
+      POSTGRES_USER: herun
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD不能为空}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U herun -d herun"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    build:
+      context: .
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - ${HERUN_ENV_FILE:-.env}
+    environment:
+      HERUN_DATABASE_URL: postgresql+asyncpg://herun:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD不能为空}@postgres:5432/herun
+      HERUN_SECRET_KEY: ${HERUN_SECRET_KEY:?HERUN_SECRET_KEY不能为空}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    build:
+      context: .
+    env_file:
+      - ${HERUN_ENV_FILE:-.env}
+    environment:
+      HERUN_DATABASE_URL: postgresql+asyncpg://herun:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD不能为空}@postgres:5432/herun
+      HERUN_SECRET_KEY: ${HERUN_SECRET_KEY:?HERUN_SECRET_KEY不能为空}
+    ports:
+      - "${HERUN_BIND_ADDRESS:-127.0.0.1}:${HERUN_HTTP_PORT:-8000}:8000"
+    volumes:
+      - document_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  postgres_data:
+  redis_data:
+  document_storage:
