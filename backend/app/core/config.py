@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: int = Field(default=30, ge=1, le=300)
     database_pool_recycle_seconds: int = Field(default=1_800, ge=60, le=86_400)
     secret_key: SecretStr = SecretStr("local-only-change-me-at-least-32-characters")
+    model_credential_key: SecretStr | None = None
     access_token_minutes: int = Field(default=15, ge=5, le=120)
     refresh_token_days: int = Field(default=14, ge=1, le=90)
     jwt_issuer: str = Field(default="herun-backend", min_length=3, max_length=128)
@@ -81,10 +82,10 @@ class Settings(BaseSettings):
             raise ValueError("HERUN_SECRET_KEY长度不得少于32个字符")
         return value
 
-    @field_validator("openai_api_key", mode="before")
+    @field_validator("model_credential_key", "openai_api_key", mode="before")
     @classmethod
-    def normalize_optional_openai_key(cls, value: object) -> object:
-        """将空字符串密钥视为未配置，避免延迟到SSE流中才报错。"""
+    def normalize_optional_secret(cls, value: object) -> object:
+        """将空字符串密钥视为未配置，避免误把空值当成有效凭据。"""
         if isinstance(value, str) and not value.strip():
             return None
         return value

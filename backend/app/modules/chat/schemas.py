@@ -1,5 +1,7 @@
 """聊天接口模式。"""
 
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -7,6 +9,7 @@ class CreateSessionRequest(BaseModel):
     """创建聊天会话请求。"""
 
     title: str = Field(min_length=1, max_length=255)
+    model_config_id: UUID | None = None
 
 
 class StreamMessageRequest(BaseModel):
@@ -40,6 +43,7 @@ class MessageResponse(BaseModel):
     id: str
     role: str
     content: str
+    status: str = "complete"
     citations: list[CitationResponse] = Field(default_factory=list)
 
 
@@ -49,6 +53,8 @@ class SessionResponse(BaseModel):
     id: str
     title: str
     user_id: str
+    model_config_id: str | None = None
+    model_name: str | None = None
 
 
 class SessionHistoryResponse(SessionResponse):

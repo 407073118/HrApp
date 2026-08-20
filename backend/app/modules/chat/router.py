@@ -25,6 +25,8 @@ from app.modules.chat.schemas import (
 from app.modules.chat.service import ChatService
 from app.modules.documents.dependencies import get_optional_embedding_provider
 from app.modules.documents.embeddings import EmbeddingProvider
+from app.modules.models.credentials import ModelCredentialCipher
+from app.modules.models.service import ModelConfigService
 
 chat_router = APIRouter(prefix="/chat", tags=["聊天"])
 ChatUserDep = Annotated[
@@ -39,17 +41,29 @@ async def create_session(
     payload: CreateSessionRequest,
     principal: ChatUserDep,
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_chat_settings)],
 ) -> SessionResponse:
     """创建当前用户的聊天会话。"""
-    service = ChatService(session)
+    service = ChatService(
+        session,
+        model_config_service=ModelConfigService(
+            session,
+            cipher=ModelCredentialCipher(settings),
+        ),
+    )
     chat_session = await service.create_session(
         title=payload.title,
         access=build_access_context(principal),
+        model_config_id=payload.model_config_id,
     )
     return SessionResponse(
         id=str(chat_session.id),
         title=chat_session.title,
         user_id=chat_session.user_id,
+        model_config_id=(
+            str(chat_session.model_config_id) if chat_session.model_config_id else None
+        ),
+        model_name=(chat_session.model_config.name if chat_session.model_config else None),
     )
 
 
@@ -73,12 +87,17 @@ async def get_session_history(
         id=str(chat_session.id),
         title=chat_session.title,
         user_id=chat_session.user_id,
+        model_config_id=(
+            str(chat_session.model_config_id) if chat_session.model_config_id else None
+        ),
+        model_name=(chat_session.model_config.name if chat_session.model_config else None),
         messages=[
             MessageResponse.model_validate(
                 {
                     "id": str(message.id),
                     "role": message.role,
                     "content": message.content,
+                    "status": message.message_metadata.get("status", "complete"),
                     "citations": [
                         {
                             "id": str(citation.id),
@@ -109,7 +128,7 @@ async def stream_message(
     payload: StreamMessageRequest,
     principal: ChatUserDep,
     session: Annotated[AsyncSession, Depends(get_db_session)],
-    provider: Annotated[ChatProvider, Depends(get_chat_provider)],
+    provider: Annotated[ChatProvider | None, Depends(get_chat_provider)],
     embedding_provider: Annotated[
         EmbeddingProvider | None,
         Depends(get_optional_embedding_provider),
@@ -124,6 +143,10 @@ async def stream_message(
         provider=provider,
         embedding_provider=embedding_provider,
         max_external_document_classification=settings.openai_max_document_classification,
+        model_config_service=ModelConfigService(
+            session,
+            cipher=ModelCredentialCipher(settings),
+        ),
     )
     stream = await service.stream_message(
         session_id=session_id,

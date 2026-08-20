@@ -17,6 +17,13 @@ class ChatSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
+    model_config_id: Mapped[Any | None] = mapped_column(
+        ForeignKey("model_configs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    model_config: Mapped[Any | None] = relationship("ModelConfig")
 
     messages: Mapped[list[ChatMessage]] = relationship(
         back_populates="session",

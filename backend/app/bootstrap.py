@@ -15,6 +15,7 @@ from app.modules.auth.services import UserService
 # 权限字符串是后端接口和运维角色之间的稳定合约。
 _ALL_PERMISSIONS = {
     "home:read",
+    "model:manage",
     "timeline:read",
     "timeline:write",
     "brief:read",
