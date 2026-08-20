@@ -53,6 +53,9 @@ class BriefCreate(BaseModel):
     payload: BriefPayload
     classification: ClassificationName = "internal"
     author_id: str = Field(min_length=1, max_length=64)
+    source_filename: str | None = Field(default=None, min_length=1, max_length=255)
+    source_storage_key: str | None = Field(default=None, min_length=1, max_length=512)
+    source_size_bytes: int | None = Field(default=None, ge=1)
 
 
 class BriefCreateRequest(BaseModel):
@@ -79,7 +82,7 @@ class BriefUpdate(BaseModel):
 
 
 class BriefRead(BaseModel):
-    """返回给客户端的早报对象。"""
+    """返回给公共客户端的早报对象。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -103,6 +106,15 @@ class BriefRead(BaseModel):
     archive_reason: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class AdminBriefRead(BriefRead):
+    """返回给管理后台的早报对象，包含原始文件追溯字段。"""
+
+    source_sha256: str | None = None
+    source_filename: str | None = None
+    source_storage_key: str | None = None
+    source_size_bytes: int | None = None
 
 
 class BriefReviewRequest(BaseModel):
@@ -134,6 +146,15 @@ class BriefListResponse(BaseModel):
     """早报列表。"""
 
     items: list[BriefRead]
+    total: int
+    page: int
+    page_size: int
+
+
+class AdminBriefListResponse(BaseModel):
+    """管理后台早报列表。"""
+
+    items: list[AdminBriefRead]
     total: int
     page: int
     page_size: int

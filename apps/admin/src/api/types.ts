@@ -43,6 +43,10 @@ export type BriefRead = {
   classification_level: number;
   status: BriefStatus;
   version: number;
+  source_sha256?: string | null;
+  source_filename?: string | null;
+  source_storage_key?: string | null;
+  source_size_bytes?: number | null;
   author_id: string;
   reviewer_id: string | null;
   publisher_id: string | null;
@@ -61,6 +65,15 @@ export type BriefListResponse = {
   total: number;
   page: number;
   page_size: number;
+};
+
+export type AdminBriefListFilters = {
+  page?: number;
+  pageSize?: number;
+  query?: string;
+  status?: BriefStatus;
+  dateFrom?: string;
+  dateTo?: string;
 };
 
 export type UploadBriefOptions = {

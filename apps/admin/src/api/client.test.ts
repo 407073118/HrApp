@@ -120,4 +120,94 @@ describe('admin api client', () => {
     );
     expect(localStorage.getItem('herun-admin-session')).toBeNull();
   });
+
+  it('requests admin briefs from the dedicated management endpoint with filters', async () => {
+    localStorage.setItem(
+      'herun-admin-session',
+      JSON.stringify({
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        user: tokenResponse.user,
+      }),
+    );
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ items: [], page: 2, page_size: 50, total: 0 }), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      }),
+    );
+    const client = createApiClient({ baseUrl: '/api/v1', fetchImpl: fetchMock });
+
+    await client.listAdminBriefs({
+      page: 2,
+      pageSize: 50,
+      query: '半导体',
+      status: 'published',
+      dateFrom: '2026-08-19',
+      dateTo: '2026-08-20',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/admin/briefs?page=2&page_size=50&status=published&query=%E5%8D%8A%E5%AF%BC%E4%BD%93&date_from=2026-08-19&date_to=2026-08-20',
+      expect.objectContaining({
+        headers: expect.any(Headers),
+      }),
+    );
+  });
+
+  it('downloads the original html with bearer auth and triggers a browser download', async () => {
+    localStorage.setItem(
+      'herun-admin-session',
+      JSON.stringify({
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        user: tokenResponse.user,
+      }),
+    );
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(new Blob(['<html>日报</html>'], { type: 'text/html' }), {
+        headers: { 'Content-Type': 'text/html' },
+        status: 200,
+      }),
+    );
+    const createObjectURL = vi.fn(() => 'blob:brief');
+    const revokeObjectURL = vi.fn();
+    const click = vi.fn();
+    const appendChild = vi.spyOn(document.body, 'appendChild');
+    const removeChild = vi.spyOn(document.body, 'removeChild');
+    const createElement = vi.spyOn(document, 'createElement');
+
+    vi.stubGlobal('URL', {
+      createObjectURL,
+      revokeObjectURL,
+    });
+    createElement.mockImplementation(((tagName: string) => {
+      const element = document.createElementNS('http://www.w3.org/1999/xhtml', tagName);
+      if (tagName === 'a') {
+        Object.defineProperty(element, 'click', { value: click });
+      }
+      return element;
+    }) as typeof document.createElement);
+
+    const client = createApiClient({ baseUrl: '/api/v1', fetchImpl: fetchMock });
+
+    await client.downloadBriefSource('brief-id', '2026-08-19_A股盘前早会报告.html');
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/admin/briefs/brief-id/source',
+      expect.objectContaining({
+        headers: expect.any(Headers),
+      }),
+    );
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(click).toHaveBeenCalled();
+    expect(appendChild).toHaveBeenCalled();
+    expect(removeChild).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:brief');
+
+    appendChild.mockRestore();
+    removeChild.mockRestore();
+    createElement.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });

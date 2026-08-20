@@ -1,4 +1,5 @@
 import type {
+  AdminBriefListFilters,
   AdminSession,
   ApiErrorPayload,
   BriefListResponse,
@@ -135,6 +136,21 @@ export function createApiClient(options: ApiClientOptions = {}) {
     });
   }
 
+  async function listAdminBriefs(
+    filters: AdminBriefListFilters = {},
+  ): Promise<BriefListResponse> {
+    const params = new URLSearchParams();
+    params.set('page', String(filters.page ?? 1));
+    params.set('page_size', String(filters.pageSize ?? 20));
+    if (filters.status) params.set('status', filters.status);
+    if (filters.query) params.set('query', filters.query);
+    if (filters.dateFrom) params.set('date_from', filters.dateFrom);
+    if (filters.dateTo) params.set('date_to', filters.dateTo);
+    return request<BriefListResponse>(`/admin/briefs?${params.toString()}`, {}, {
+      authenticated: true,
+    });
+  }
+
   async function uploadBrief(
     file: File,
     options: UploadBriefOptions = {},
@@ -151,9 +167,52 @@ export function createApiClient(options: ApiClientOptions = {}) {
     );
   }
 
+  async function downloadBriefSource(briefId: string, filename: string): Promise<void> {
+    const session = getSession();
+    if (!session) {
+      throw new ApiError('请先登录管理后台', {
+        code: 'AUTH_SESSION_MISSING',
+        status: 401,
+      });
+    }
+
+    const response = await fetchImpl(`${baseUrl}/admin/briefs/${briefId}/source`, {
+      headers: new Headers({
+        Accept: 'text/html',
+        Authorization: `Bearer ${session.accessToken}`,
+      }),
+    });
+
+    if (!response.ok) {
+      clearSessionIfUnauthorized(response.status);
+      const body = (await response.json().catch(() => ({}))) as ApiErrorPayload;
+      throw new ApiError(body.error?.message ?? '下载原始 HTML 失败，请稍后重试', {
+        code: body.error?.code ?? 'REQUEST_FAILED',
+        details: body.error?.details,
+        status: response.status,
+      });
+    }
+
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  function clearSessionIfUnauthorized(status: number): void {
+    if (status === 401) clearSession();
+  }
+
   return {
     clearSession,
+    downloadBriefSource,
     getSession,
+    listAdminBriefs,
     listBriefs,
     login,
     logout,

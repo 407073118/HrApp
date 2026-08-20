@@ -1,6 +1,6 @@
 # 合润移动投研后端
 
-合润内部 iPhone / Android 移动投研平台的 Python 后端。服务基于 FastAPI 与异步 SQLAlchemy，生产数据库使用 PostgreSQL + pgvector，Redis 负责多实例限流，OpenAI Responses API 负责 Chat 流式回答。
+合润内部 iPhone / Android 移动投研平台的 Python 后端。服务基于 FastAPI 与异步 SQLAlchemy，开发默认使用 SQLite，生产使用 PostgreSQL + pgvector；Redis 只承担限流计数，不存业务主数据；OpenAI Responses API 负责 Chat 流式回答。
 
 ## 已实现能力
 
@@ -35,6 +35,25 @@ backend/
 └── pyproject.toml
 ```
 
+## 存储说明
+
+- 本地开发数据库：默认 `sqlite+aiosqlite:///./herun.db`，方便单机联调和跑测试。
+- 生产数据库：必须切换到 PostgreSQL，`pgvector` 仅用于文档检索向量字段，不承载日报正文。
+- Redis：只用于 API / 登录 / Chat 限流，不保存日报、研报、聊天正文或原始文件。
+- 日报正文：结构化内容存进 `briefs.payload` JSON 字段，包含 `summary / highlights / sections`，移动端和后台都直接消费这份结构。
+- 日报原始 HTML：导入后落盘到 `HERUN_STORAGE_PATH/briefs/<YYYY-MM-DD>/<sha256>.html`，数据库只保存 `source_filename / source_storage_key / source_size_bytes / source_sha256` 元数据。
+- 文档正文：聊天资料正文和分块仍存数据库，便于检索与权限过滤。
+
+## 备份策略
+
+建议至少保留三层备份，数据库和文件存储必须同时覆盖：
+
+1. 本机快照：数据库定时 dump，文件存储目录定时打包，便于误操作快速回滚。
+2. 同城副本：备份到独立磁盘或对象存储桶，防止单机磁盘损坏。
+3. 异地副本：把数据库备份和 `storage/` 归档同步到异地或跨可用区，防止机房级故障。
+
+只备数据库不够，因为日报原始 HTML 在文件系统；只备文件也不够，因为列表、版本、密级和权限元数据在数据库。
+
 ## 本地开发
 
 需要 Python 3.12 和 `uv`。macOS 可执行：
@@ -66,7 +85,7 @@ docker compose exec api herun-admin create-admin --username admin
 curl https://api.example.com/health/ready
 ```
 
-`migrate` 服务会先执行 `alembic upgrade head`，成功后 API 才启动。PostgreSQL、Redis 和文档数据均使用命名卷；上线前需配置定时备份和异机副本。
+`migrate` 服务会先执行 `alembic upgrade head`，成功后 API 才启动。PostgreSQL、Redis 和 `storage/` 原始文件目录都要挂独立卷；上线前至少配置上文的三层备份。
 
 ## 主要 API
 
@@ -77,7 +96,7 @@ curl https://api.example.com/health/ready
 | 首页 | `GET /api/v1/home?trade_date=2026-08-19` |
 | 时间线 | `GET /api/v1/timeline/events?date=2026-08-19` |
 | 早报 | `/api/v1/briefs` 列表、详情、创建、更新、送审、发布、归档 |
-| 日报后台 | `POST /api/v1/admin/briefs/import` 上传 HTML 并直接发布 |
+| 日报后台 | `GET /api/v1/admin/briefs` 列表、`GET /api/v1/admin/briefs/{id}` 详情、`GET /api/v1/admin/briefs/{id}/source` 下载原文件、`POST /api/v1/admin/briefs/import` 上传 HTML 并直接发布 |
 | 研报 | `/api/v1/reports` 列表、检索、详情、创建、更新、发布 |
 | 文档 | `/api/v1/documents` 上传、列表、详情、删除，`POST /search` |
 | Chat | 创建 / 读取会话，`POST /messages/stream` |

@@ -8,6 +8,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -17,6 +18,8 @@ from app.modules.auth.dependencies import require_permissions
 from app.modules.auth.schemas import AuthenticatedPrincipal
 from app.modules.briefs.importer import parse_brief_html
 from app.modules.briefs.schemas import (
+    AdminBriefListResponse,
+    AdminBriefRead,
     BriefArchiveRequest,
     BriefCreate,
     BriefCreateRequest,
@@ -25,10 +28,11 @@ from app.modules.briefs.schemas import (
     BriefRead,
     BriefReturnToDraftRequest,
     BriefReviewRequest,
+    BriefStatus,
     BriefUpdate,
     ClassificationName,
 )
-from app.modules.briefs.services import BriefService
+from app.modules.briefs.services import AdminBriefListQuery, BriefService
 from app.modules.reports.access import resolve_viewer_level
 
 router = APIRouter(prefix="/briefs", tags=["盘前早报"])
@@ -54,14 +58,44 @@ BriefImporterDep = Annotated[
     AuthenticatedPrincipal,
     Depends(require_permissions("brief:write", "brief:publish")),
 ]
+AdminBriefReaderDep = Annotated[
+    AuthenticatedPrincipal,
+    Depends(require_permissions("brief:read", "brief:publish")),
+]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 PageQuery = Annotated[int, Query(ge=1)]
 PageSizeQuery = Annotated[int, Query(ge=1, le=100)]
 
 
+@admin_router.get("", response_model=AdminBriefListResponse, summary="后台分页查询日报")
+async def list_admin_briefs(
+    session: SessionDep,
+    principal: AdminBriefReaderDep,
+    page: PageQuery = 1,
+    page_size: PageSizeQuery = 20,
+    status: Annotated[BriefStatus | None, Query()] = None,
+    query: Annotated[str | None, Query(min_length=1)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+) -> AdminBriefListResponse:
+    """返回后台列表视图所需的全部状态日报。"""
+    service = BriefService(session)
+    return await service.list_admin_briefs(
+        viewer_level=resolve_viewer_level(principal),
+        query=AdminBriefListQuery(
+            page=page,
+            page_size=page_size,
+            status=status,
+            query=query,
+            date_from=date_from,
+            date_to=date_to,
+        ),
+    )
+
+
 @admin_router.post(
     "/import",
-    response_model=BriefRead,
+    response_model=AdminBriefRead,
     status_code=201,
     summary="上传 HTML 日报并直接发布",
 )
@@ -74,7 +108,7 @@ async def import_and_publish_brief(
     brief_date: Annotated[date | None, Form()] = None,
     title: Annotated[str | None, Form(max_length=200)] = None,
     classification: Annotated[ClassificationName, Form()] = "internal",
-) -> BriefRead:
+) -> AdminBriefRead:
     """接收本地 HTML，自动结构化并直接发布，不经过审核状态。"""
     filename = Path(file.filename or "").name
     if Path(filename).suffix.casefold() not in {".html", ".htm"}:
@@ -98,13 +132,56 @@ async def import_and_publish_brief(
         classification=classification,
         author_id=str(principal.user_id),
     )
-    result, created = await BriefService(session).import_and_publish(
+    result, created = await BriefService(
+        session,
+        storage_root=settings.storage_path,
+    ).import_and_publish(
         command,
         publisher_id=str(principal.user_id),
+        source_filename=filename,
+        source_bytes=content,
     )
     if not created:
         response.status_code = 200
     return result
+
+
+@admin_router.get(
+    "/{brief_id}/source",
+    summary="下载后台导入的原始 HTML 日报",
+)
+async def download_admin_brief_source(
+    brief_id: UUID,
+    session: SessionDep,
+    settings: SettingsDep,
+    principal: AdminBriefReaderDep,
+) -> FileResponse:
+    """下载管理员可追溯的原始日报文件。"""
+    record, file_path = await BriefService(
+        session,
+        storage_root=settings.storage_path,
+    ).get_source_download(
+        brief_id,
+        viewer_level=resolve_viewer_level(principal),
+    )
+    return FileResponse(
+        path=file_path,
+        media_type="text/html; charset=utf-8",
+        filename=record.source_filename or file_path.name,
+    )
+
+
+@admin_router.get("/{brief_id}", response_model=AdminBriefRead, summary="后台读取日报详情")
+async def get_admin_brief(
+    brief_id: UUID,
+    session: SessionDep,
+    principal: AdminBriefReaderDep,
+) -> AdminBriefRead:
+    """后台详情允许读取全部状态，但仍遵守密级过滤。"""
+    return await BriefService(session).get_admin_brief(
+        brief_id,
+        viewer_level=resolve_viewer_level(principal),
+    )
 
 
 async def _read_upload_limited(*, file: UploadFile, max_bytes: int) -> bytes:

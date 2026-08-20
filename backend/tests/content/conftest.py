@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.db.base import Base
 from app.db.session import get_db_session
@@ -65,6 +66,7 @@ async def db_session(
 @pytest.fixture
 async def content_app(
     db_session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Any,
 ) -> AsyncIterator[tuple[FastAPI, Callable[[], AsyncIterator[AsyncSession]]]]:
     """构造仅挂载内容模块路由的测试应用。"""
     timeline_router = load_symbol("app.modules.timeline.router", "router")
@@ -77,12 +79,17 @@ async def content_app(
             yield session
 
     app = FastAPI()
+    settings = Settings(
+        environment="test",
+        storage_path=str(tmp_path / "storage"),
+    )
     register_exception_handlers(app)
     app.include_router(timeline_router, prefix="/api/v1")
     app.include_router(briefs_router, prefix="/api/v1")
     app.include_router(briefs_admin_router, prefix="/api/v1")
     app.include_router(reports_router, prefix="/api/v1")
     app.dependency_overrides[get_db_session] = override_session
+    app.dependency_overrides[get_settings] = lambda: settings
     # 内容模块已统一接入JWT权限，模块测试使用已鉴权的高密级研究员。
     principal = AuthenticatedPrincipal(
         user_id=uuid4(),
